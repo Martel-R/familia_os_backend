@@ -18,9 +18,31 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA familialm GRANT ALL ON ROUTINES TO anon, auth
 ALTER DEFAULT PRIVILEGES IN SCHEMA familialm GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
 
 -- ====================================================================================
--- 0. USUÁRIOS E PERFIS
--- (Link direto com o Supabase Auth)
+-- 0. TENANTS (FAMÍLIAS / CASAS) E USUÁRIOS
+-- (Isolamento Multi-Tenant + Link direto com o Supabase Auth compartilhado com Signage TV)
 -- ====================================================================================
+CREATE TABLE IF NOT EXISTS familialm.familias (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nome VARCHAR(255) NOT NULL,
+    slug VARCHAR(100),
+    codigo_convite VARCHAR(30) UNIQUE DEFAULT UPPER(SUBSTRING(MD5(RANDOM()::TEXT) FROM 1 FOR 8)),
+    plano VARCHAR(50) DEFAULT 'familiar', -- 'gratuito', 'familiar', 'premium'
+    ativo BOOLEAN DEFAULT TRUE,
+    criado_em TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    atualizado_em TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+INSERT INTO familialm.familias (id, nome, slug, codigo_convite, plano, ativo)
+VALUES (
+    '00000000-0000-0000-0000-000000000001',
+    'Família Martel',
+    'familia-martel',
+    'MARTEL',
+    'premium',
+    TRUE
+)
+ON CONFLICT (id) DO NOTHING;
+
 DO $$ BEGIN
     CREATE TYPE familialm.tipo_perfil AS ENUM ('pai_admin', 'filho_membro', 'cuidador');
 EXCEPTION
@@ -29,7 +51,9 @@ END $$;
 
 CREATE TABLE IF NOT EXISTS familialm.usuarios (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    familia_id UUID REFERENCES familialm.familias(id) ON DELETE CASCADE,
     nome VARCHAR(255) NOT NULL,
+    email VARCHAR(255),
     perfil familialm.tipo_perfil NOT NULL,
     saldo_moedas INT DEFAULT 0,
     avatar_url TEXT,
@@ -438,10 +462,74 @@ CREATE TABLE IF NOT EXISTS familialm.mural_fotos (
 -- 9. CONFIGURAÇÕES DA CASA
 -- ====================================================================================
 CREATE TABLE IF NOT EXISTS familialm.configuracoes_casa (
-    id VARCHAR(50) PRIMARY KEY,
+    id VARCHAR(150) PRIMARY KEY,
+    familia_id UUID REFERENCES familialm.familias(id) ON DELETE CASCADE,
     valor JSONB NOT NULL,
     atualizado_em TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+-- ====================================================================================
+-- 10. ESTRUTURA MULTI-TENANT (COLUNAS familia_id, TRIGGERS E RLS)
+-- ====================================================================================
+DO $$
+DECLARE
+    tbl TEXT;
+    tabelas TEXT[] := ARRAY[
+        'usuarios', 'contas_bancarias', 'categorias_financeiras', 'cofrinhos',
+        'cofrinhos_aportes', 'despesas_recorrentes', 'transacoes_financeiras',
+        'integracoes_google', 'eventos', 'convidados', 'eventos_tarefas',
+        'cotacoes', 'cofre_credenciais', 'tarefas_rotinas', 'loja_privilegios',
+        'resgates_privilegios', 'agenda_contatos', 'inventario_itens',
+        'historico_manutencoes', 'saude_checkins', 'saude_fichas_medicas',
+        'saude_medicamentos', 'saude_vacinacao', 'saude_consultas_exames',
+        'saude_metricas_vitais', 'compras_recibos', 'compras_itens_extraidos',
+        'mural_conquistas', 'mural_fotos', 'configuracoes_casa'
+    ];
+BEGIN
+    FOREACH tbl IN ARRAY tabelas LOOP
+        EXECUTE format('ALTER TABLE familialm.%I ADD COLUMN IF NOT EXISTS familia_id UUID REFERENCES familialm.familias(id) ON DELETE CASCADE;', tbl);
+        EXECUTE format('CREATE INDEX IF NOT EXISTS idx_%s_familia_id ON familialm.%I(familia_id);', tbl, tbl);
+    END LOOP;
+END $$;
+
+CREATE OR REPLACE FUNCTION familialm.get_user_familia_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = familialm, public
+AS $$
+    SELECT familia_id
+    FROM familialm.usuarios
+    WHERE auth_user_id = auth.uid()
+      AND ativo = TRUE
+      AND familia_id IS NOT NULL
+    ORDER BY criado_em ASC
+    LIMIT 1;
+$$;
+
+GRANT EXECUTE ON FUNCTION familialm.get_user_familia_id() TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION familialm.preencher_familia_id_trigger()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = familialm, public
+AS $$
+DECLARE
+    v_familia_id UUID;
+BEGIN
+    IF NEW.familia_id IS NULL THEN
+        v_familia_id := familialm.get_user_familia_id();
+        IF v_familia_id IS NOT NULL THEN
+            NEW.familia_id := v_familia_id;
+        ELSE
+            NEW.familia_id := '00000000-0000-0000-0000-000000000001'::UUID;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 -- Garantir concessões nas tabelas recém criadas
 GRANT ALL ON ALL TABLES IN SCHEMA familialm TO anon, authenticated, service_role;
