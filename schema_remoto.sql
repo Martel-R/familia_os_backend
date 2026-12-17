@@ -571,7 +571,7 @@ ALTER TABLE familialm.usuarios
     ADD COLUMN IF NOT EXISTS shred_salt_pessoal TEXT DEFAULT md5(random()::text || clock_timestamp()::text);
 
 ALTER TABLE familialm.usuarios
-    ADD COLUMN IF NOT EXISTS nome_muse_pessoal VARCHAR(80) DEFAULT 'Meu Muse';
+    ADD COLUMN IF NOT EXISTS nome_muse_pessoal VARCHAR(80) DEFAULT 'Ev';
 
 ALTER TABLE familialm.usuarios
     ADD COLUMN IF NOT EXISTS voz_muse_pessoal VARCHAR(80) DEFAULT 'pt-BR-Francisca';
@@ -595,7 +595,7 @@ CREATE TABLE IF NOT EXISTS familialm.seguranca_criptografia (
     mascarar_pii BOOLEAN NOT NULL DEFAULT TRUE,
     exigir_aprovacao_acoes BOOLEAN NOT NULL DEFAULT TRUE,
     limite_aprovacao_financeira NUMERIC(12,2) NOT NULL DEFAULT 100.00,
-    nome_agente VARCHAR(80) NOT NULL DEFAULT 'Muse Familiar',
+    nome_agente VARCHAR(80) NOT NULL DEFAULT 'Ev',
     personalidade_agente VARCHAR(60) NOT NULL DEFAULT 'estrategista_acolhedor',
     voz_preferida VARCHAR(80) NOT NULL DEFAULT 'pt-BR-Francisca',
     avatar_estilo VARCHAR(40) NOT NULL DEFAULT 'corujinha',
